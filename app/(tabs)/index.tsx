@@ -15,9 +15,11 @@ import { useChat } from "./hooks/useChat";
 import type { ChatMessage } from "./types/chat";
 
 export default function HomeScreen() {
-  const [sidebarVisible, setSidebarVisible] = useState(false);
+  const [sidebarVisible, setSidebarVisible] =
+    useState(false);
 
-  const flatListRef = useRef<FlatList<ChatMessage>>(null);
+  const flatListRef =
+    useRef<FlatList<ChatMessage>>(null);
 
   const {
     message,
@@ -30,6 +32,8 @@ export default function HomeScreen() {
     selectConversation,
     deleteConversation,
     sendMessage,
+    regenerateResponse,
+    editMessage,
   } = useChat();
 
   useEffect(() => {
@@ -61,7 +65,9 @@ export default function HomeScreen() {
   return (
     <View style={styles.container}>
       <Header
-        onMenuPress={() => setSidebarVisible(true)}
+        onMenuPress={() =>
+          setSidebarVisible(true)
+        }
         onNewChat={handleNewChat}
       />
 
@@ -72,9 +78,12 @@ export default function HomeScreen() {
         contentContainerStyle={styles.messageList}
         renderItem={({ item }) => (
           <ChatBubble
+            id={item.id}
             text={item.text}
             sender={item.sender}
             createdAt={item.createdAt}
+            onRegenerate={regenerateResponse}
+            onEdit={editMessage}
           />
         )}
         ListFooterComponent={
@@ -117,7 +126,9 @@ export default function HomeScreen() {
         visible={sidebarVisible}
         conversations={conversations}
         activeChatId={activeChatId}
-        onClose={() => setSidebarVisible(false)}
+        onClose={() =>
+          setSidebarVisible(false)
+        }
         onNewChat={handleNewChat}
         onSelectChat={handleSelectConversation}
         onDeleteChat={deleteConversation}

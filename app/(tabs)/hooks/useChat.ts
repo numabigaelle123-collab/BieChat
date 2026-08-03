@@ -173,7 +173,7 @@ export function useChat() {
     );
   };
 
-  const updateConversation = async (
+  const updateAndSaveConversation = async (
     conversationId: string,
     updatedMessages: ChatMessage[],
     updatedTitle?: string
@@ -205,6 +205,50 @@ export function useChat() {
     );
 
     return updatedConversations;
+  };
+
+  const addBotReply = async (
+    conversationId: string,
+    messagesBeforeReply: ChatMessage[],
+    userText: string,
+    currentConversations: Conversation[]
+  ) => {
+    const reply = await requestBieChatReply(userText);
+
+    const botMessage: ChatMessage = {
+      id: `${Date.now()}-bot`,
+      text: reply,
+      sender: "bot",
+      createdAt: Date.now(),
+    };
+
+    const messagesWithReply = [
+      ...messagesBeforeReply,
+      botMessage,
+    ];
+
+    const updatedConversations =
+      currentConversations
+        .map((conversation) =>
+          conversation.id === conversationId
+            ? {
+                ...conversation,
+                messages: messagesWithReply,
+                updatedAt: Date.now(),
+              }
+            : conversation
+        )
+        .sort(
+          (first, second) =>
+            second.updatedAt - first.updatedAt
+        );
+
+    setConversations(updatedConversations);
+
+    await saveConversations(
+      updatedConversations,
+      conversationId
+    );
   };
 
   const sendMessage = async () => {
@@ -241,84 +285,162 @@ export function useChat() {
     setMessage("");
     setIsTyping(true);
 
-    let currentConversations =
-      await updateConversation(
+    const currentConversations =
+      await updateAndSaveConversation(
         conversationId,
         messagesWithUser,
         newTitle
       );
 
     try {
-      const reply = await requestBieChatReply(
-        userMessage.text
-      );
-
-      const botMessage: ChatMessage = {
-        id: `${Date.now()}-bot`,
-        text: reply,
-        sender: "bot",
-        createdAt: Date.now(),
-      };
-
-      const messagesWithReply = [
-        ...messagesWithUser,
-        botMessage,
-      ];
-
-      currentConversations =
+      await addBotReply(
+        conversationId,
+        messagesWithUser,
+        userMessage.text,
         currentConversations
-          .map((conversation) =>
-            conversation.id === conversationId
-              ? {
-                  ...conversation,
-                  messages: messagesWithReply,
-                  updatedAt: Date.now(),
-                }
-              : conversation
-          )
-          .sort(
-            (first, second) =>
-              second.updatedAt - first.updatedAt
-          );
-
-      setConversations(currentConversations);
-
-      await saveConversations(
-        currentConversations,
-        conversationId
       );
     } catch (error) {
       console.log("Chat error:", error);
+    } finally {
+      setIsTyping(false);
+    }
+  };
 
-      const errorMessage: ChatMessage = {
-        id: `${Date.now()}-error`,
-        text: "Unable to connect to AI.",
-        sender: "bot",
-        createdAt: Date.now(),
-      };
+  const regenerateResponse = async (
+    botMessageId: string
+  ) => {
+    if (!activeConversation || isTyping) {
+      return;
+    }
 
-      const messagesWithError = [
-        ...messagesWithUser,
-        errorMessage,
-      ];
+    const botMessageIndex =
+      activeConversation.messages.findIndex(
+        (savedMessage) =>
+          savedMessage.id === botMessageId
+      );
 
-      currentConversations =
-        currentConversations.map(
-          (conversation) =>
-            conversation.id === conversationId
-              ? {
-                  ...conversation,
-                  messages: messagesWithError,
-                  updatedAt: Date.now(),
-                }
-              : conversation
-        );
+    if (botMessageIndex === -1) {
+      return;
+    }
 
-      setConversations(currentConversations);
+    let userMessageIndex = botMessageIndex - 1;
 
-      await saveConversations(
-        currentConversations,
-        conversationId
+    while (
+      userMessageIndex >= 0 &&
+      activeConversation.messages[userMessageIndex]
+        .sender !== "user"
+    ) {
+      userMessageIndex -= 1;
+    }
+
+    if (userMessageIndex < 0) {
+      return;
+    }
+
+    const userMessage =
+      activeConversation.messages[userMessageIndex];
+
+    const conversationId =
+      activeConversation.id;
+
+    const messagesBeforeReply =
+      activeConversation.messages.slice(
+        0,
+        botMessageIndex
+      );
+
+    setIsTyping(true);
+
+    const currentConversations =
+      await updateAndSaveConversation(
+        conversationId,
+        messagesBeforeReply
+      );
+
+    try {
+      await addBotReply(
+        conversationId,
+        messagesBeforeReply,
+        userMessage.text,
+        currentConversations
+      );
+    } catch (error) {
+      console.log(
+        "Could not regenerate response:",
+        error
+      );
+    } finally {
+      setIsTyping(false);
+    }
+  };
+
+  const editMessage = async (
+    userMessageId: string,
+    newText: string
+  ) => {
+    const trimmedText = newText.trim();
+
+    if (
+      trimmedText === "" ||
+      !activeConversation ||
+      isTyping
+    ) {
+      return;
+    }
+
+    const userMessageIndex =
+      activeConversation.messages.findIndex(
+        (savedMessage) =>
+          savedMessage.id === userMessageId &&
+          savedMessage.sender === "user"
+      );
+
+    if (userMessageIndex === -1) {
+      return;
+    }
+
+    const conversationId =
+      activeConversation.id;
+
+    const editedUserMessage: ChatMessage = {
+      ...activeConversation.messages[userMessageIndex],
+      text: trimmedText,
+      createdAt: Date.now(),
+    };
+
+    const messagesWithEditedUser = [
+      ...activeConversation.messages.slice(
+        0,
+        userMessageIndex
+      ),
+      editedUserMessage,
+    ];
+
+    const updatedTitle =
+      userMessageIndex === 1
+        ? trimmedText.slice(0, 30)
+        : activeConversation.title;
+
+    setIsTyping(true);
+
+    const currentConversations =
+      await updateAndSaveConversation(
+        conversationId,
+        messagesWithEditedUser,
+        updatedTitle
+      );
+
+    try {
+      await addBotReply(
+        conversationId,
+        messagesWithEditedUser,
+        trimmedText,
+        currentConversations
+      );
+    } catch (error) {
+      console.log(
+        "Could not edit message:",
+        error
       );
     } finally {
       setIsTyping(false);
@@ -336,5 +458,7 @@ export function useChat() {
     selectConversation,
     deleteConversation,
     sendMessage,
+    regenerateResponse,
+    editMessage,
   };
 }
