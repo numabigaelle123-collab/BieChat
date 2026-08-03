@@ -1,5 +1,4 @@
-import AsyncStorage from "@react-native-async-storage/async-storage";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   FlatList,
   StyleSheet,
@@ -9,127 +8,84 @@ import {
   View,
 } from "react-native";
 
-type ChatMessage = {
-  id: string;
-  text: string;
-  sender: "user" | "bot";
-};
-
-const WELCOME_MESSAGE: ChatMessage = {
-  id: "1",
-  text: "👋 Hi! I'm BieChat. How can I help you today?",
-  sender: "bot",
-};
+import ChatBubble from "./components/ChatBubble";
+import Header from "./components/Header";
+import Sidebar from "./components/Sidebar";
+import { useChat } from "./hooks/useChat";
+import type { ChatMessage } from "./types/chat";
 
 export default function HomeScreen() {
-  const [message, setMessage] = useState("");
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [sidebarVisible, setSidebarVisible] = useState(false);
+
+  const flatListRef = useRef<FlatList<ChatMessage>>(null);
+
+  const {
+    message,
+    setMessage,
+    messages,
+    conversations,
+    activeChatId,
+    isTyping,
+    startNewChat,
+    selectConversation,
+    deleteConversation,
+    sendMessage,
+  } = useChat();
 
   useEffect(() => {
-    const loadMessages = async () => {
-      try {
-        const saved = await AsyncStorage.getItem("biechat_messages");
-
-        if (saved) {
-          setMessages(JSON.parse(saved));
-        } else {
-          setMessages([WELCOME_MESSAGE]);
-        }
-      } catch (error) {
-        console.log("Could not load messages:", error);
-        setMessages([WELCOME_MESSAGE]);
-      }
-    };
-
-    loadMessages();
-  }, []);
-
-  const saveMessages = async (newMessages: ChatMessage[]) => {
-    try {
-      await AsyncStorage.setItem(
-        "biechat_messages",
-        JSON.stringify(newMessages)
-      );
-    } catch (error) {
-      console.log("Could not save messages:", error);
+    if (messages.length === 0) {
+      return;
     }
+
+    const timer = setTimeout(() => {
+      flatListRef.current?.scrollToEnd({
+        animated: true,
+      });
+    }, 100);
+
+    return () => clearTimeout(timer);
+  }, [messages, isTyping]);
+
+  const handleNewChat = async () => {
+    await startNewChat();
+    setSidebarVisible(false);
   };
 
-  const sendMessage = async () => {
-    const trimmedMessage = message.trim();
-
-    if (trimmedMessage === "") return;
-
-    const userMessage: ChatMessage = {
-      id: Date.now().toString(),
-      text: trimmedMessage,
-      sender: "user",
-    };
-
-    const messagesWithUser = [...messages, userMessage];
-
-    setMessages(messagesWithUser);
-    setMessage("");
-    await saveMessages(messagesWithUser);
-
-    try {
-      const response = await fetch("http://localhost:3001/chat", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          message: userMessage.text,
-        }),
-      });
-
-      const data = await response.json();
-
-      const botMessage: ChatMessage = {
-        id: `${Date.now()}-bot`,
-        text: data.reply || "I could not create a response.",
-        sender: "bot",
-      };
-
-      const messagesWithReply = [...messagesWithUser, botMessage];
-
-      setMessages(messagesWithReply);
-      await saveMessages(messagesWithReply);
-    } catch (error) {
-      console.log("Chat error:", error);
-
-      const errorMessage: ChatMessage = {
-        id: `${Date.now()}-error`,
-        text: "Unable to connect to AI.",
-        sender: "bot",
-      };
-
-      const messagesWithError = [...messagesWithUser, errorMessage];
-
-      setMessages(messagesWithError);
-      await saveMessages(messagesWithError);
-    }
+  const handleSelectConversation = async (
+    conversationId: string
+  ) => {
+    await selectConversation(conversationId);
+    setSidebarVisible(false);
   };
 
   return (
     <View style={styles.container}>
-      <Text style={styles.title}>🤖 BieChat</Text>
+      <Header
+        onMenuPress={() => setSidebarVisible(true)}
+        onNewChat={handleNewChat}
+      />
 
       <FlatList
+        ref={flatListRef}
         data={messages}
         keyExtractor={(item) => item.id}
+        contentContainerStyle={styles.messageList}
         renderItem={({ item }) => (
-          <View
-            style={[
-              styles.message,
-              item.sender === "user"
-                ? styles.userMessage
-                : styles.botMessage,
-            ]}
-          >
-            <Text style={styles.messageText}>{item.text}</Text>
-          </View>
+          <ChatBubble
+            text={item.text}
+            sender={item.sender}
+            createdAt={item.createdAt}
+          />
         )}
+        ListFooterComponent={
+          isTyping ? (
+            <View style={styles.typingContainer}>
+              <Text style={styles.typingText}>
+                BieChat is typing...
+              </Text>
+            </View>
+          ) : null
+        }
       />
 
       <View style={styles.inputContainer}>
@@ -140,12 +96,32 @@ export default function HomeScreen() {
           placeholderTextColor="#888"
           style={styles.input}
           onSubmitEditing={sendMessage}
+          editable={!isTyping}
         />
 
-        <TouchableOpacity style={styles.button} onPress={sendMessage}>
-          <Text style={styles.buttonText}>Send</Text>
+        <TouchableOpacity
+          style={[
+            styles.button,
+            isTyping && styles.disabledButton,
+          ]}
+          onPress={sendMessage}
+          disabled={isTyping}
+        >
+          <Text style={styles.buttonText}>
+            {isTyping ? "..." : "Send"}
+          </Text>
         </TouchableOpacity>
       </View>
+
+      <Sidebar
+        visible={sidebarVisible}
+        conversations={conversations}
+        activeChatId={activeChatId}
+        onClose={() => setSidebarVisible(false)}
+        onNewChat={handleNewChat}
+        onSelectChat={handleSelectConversation}
+        onDeleteChat={deleteConversation}
+      />
     </View>
   );
 }
@@ -153,44 +129,40 @@ export default function HomeScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: "#111827",
-    paddingTop: 60,
+    backgroundColor: "#0F172A",
+  },
+
+  messageList: {
+    flexGrow: 1,
     paddingHorizontal: 15,
+    paddingTop: 16,
+    paddingBottom: 20,
   },
 
-  title: {
-    fontSize: 30,
-    fontWeight: "bold",
-    color: "white",
-    marginBottom: 20,
-    textAlign: "center",
-  },
-
-  message: {
-    padding: 12,
-    borderRadius: 12,
-    marginVertical: 6,
-    maxWidth: "80%",
-  },
-
-  botMessage: {
-    backgroundColor: "#374151",
+  typingContainer: {
     alignSelf: "flex-start",
+    backgroundColor: "#1F2937",
+    borderRadius: 18,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    marginVertical: 7,
+    marginLeft: 40,
   },
 
-  userMessage: {
-    backgroundColor: "#2563EB",
-    alignSelf: "flex-end",
-  },
-
-  messageText: {
-    color: "white",
-    fontSize: 16,
+  typingText: {
+    color: "#D1D5DB",
+    fontSize: 15,
+    fontStyle: "italic",
   },
 
   inputContainer: {
     flexDirection: "row",
-    marginBottom: 25,
+    paddingHorizontal: 15,
+    paddingTop: 10,
+    paddingBottom: 25,
+    borderTopWidth: 1,
+    borderTopColor: "#1F2937",
+    backgroundColor: "#111827",
   },
 
   input: {
@@ -199,7 +171,7 @@ const styles = StyleSheet.create({
     color: "white",
     paddingHorizontal: 15,
     paddingVertical: 12,
-    borderRadius: 10,
+    borderRadius: 20,
     marginRight: 10,
   },
 
@@ -207,7 +179,11 @@ const styles = StyleSheet.create({
     backgroundColor: "#2563EB",
     justifyContent: "center",
     paddingHorizontal: 20,
-    borderRadius: 10,
+    borderRadius: 20,
+  },
+
+  disabledButton: {
+    opacity: 0.6,
   },
 
   buttonText: {
