@@ -2,14 +2,19 @@ import { useEffect, useState } from "react";
 
 import { requestBieChatReply } from "../services/chatApi";
 import {
-    loadSavedConversations,
-    saveActiveChat,
-    saveConversations,
+  loadSavedConversations,
+  saveActiveChat,
+  saveConversations,
 } from "../storage/chatStorage";
 import type {
-    ChatMessage,
-    Conversation,
+  ChatMessage,
+  Conversation,
 } from "../types/chat";
+
+type PdfAttachment = {
+  name: string;
+  data: string;
+};
 
 const sortConversations = (
   conversations: Conversation[]
@@ -255,11 +260,13 @@ export function useChat() {
     messagesBeforeReply: ChatMessage[],
     userText: string,
     currentConversations: Conversation[],
-    image?: string | null
+    image?: string | null,
+    pdf?: PdfAttachment | null
   ) => {
     const reply = await requestBieChatReply(
       userText,
-      image
+      image,
+      pdf
     );
 
     const botMessage: ChatMessage = {
@@ -295,14 +302,21 @@ export function useChat() {
   };
 
   const sendMessage = async (
-    image?: string | null
+    image?: string | null,
+    pdf?: PdfAttachment | null
   ) => {
     const trimmedMessage = message.trim();
+
     const hasImage =
-      typeof image === "string" && image.length > 0;
+      typeof image === "string" &&
+      image.length > 0;
+
+    const hasPdf =
+      Boolean(pdf?.name) &&
+      Boolean(pdf?.data);
 
     if (
-      (!trimmedMessage && !hasImage) ||
+      (!trimmedMessage && !hasImage && !hasPdf) ||
       isTyping ||
       !activeConversation
     ) {
@@ -314,13 +328,19 @@ export function useChat() {
 
     const displayedText =
       trimmedMessage ||
-      "Please describe and explain this image.";
+      (hasPdf
+        ? "Please summarize and explain this PDF."
+        : "Please describe and explain this image.");
+
+    const attachmentLabel = hasPdf
+      ? `📄 ${pdf?.name}\n${displayedText}`
+      : hasImage
+      ? `📷 ${displayedText}`
+      : displayedText;
 
     const userMessage: ChatMessage = {
       id: `${Date.now()}-user`,
-      text: hasImage
-        ? `📷 ${displayedText}`
-        : displayedText,
+      text: attachmentLabel,
       sender: "user",
       createdAt: Date.now(),
     };
@@ -351,7 +371,8 @@ export function useChat() {
         messagesWithUser,
         displayedText,
         currentConversations,
-        image
+        image,
+        pdf
       );
 
       return true;

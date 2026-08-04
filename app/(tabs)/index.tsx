@@ -1,7 +1,9 @@
 import { FontAwesome6 } from "@expo/vector-icons";
+import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { useEffect, useRef, useState } from "react";
 import {
+  Alert,
   FlatList,
   Image,
   Platform,
@@ -26,12 +28,25 @@ declare global {
   }
 }
 
+type PdfAttachment = {
+  name: string;
+  data: string;
+};
+
 export default function HomeScreen() {
   const [sidebarVisible, setSidebarVisible] = useState(false);
   const [isListening, setIsListening] = useState(false);
+
   const [selectedImageUri, setSelectedImageUri] =
     useState<string | null>(null);
+
   const [selectedImageBase64, setSelectedImageBase64] =
+    useState<string | null>(null);
+
+  const [selectedPdf, setSelectedPdf] =
+    useState<DocumentPicker.DocumentPickerAsset | null>(null);
+
+  const [selectedPdfData, setSelectedPdfData] =
     useState<string | null>(null);
 
   const flatListRef = useRef<FlatList<ChatMessage>>(null);
@@ -67,14 +82,16 @@ export default function HomeScreen() {
     return () => clearTimeout(timer);
   }, [messages, isTyping]);
 
-  const clearSelectedImage = () => {
+  const clearAttachments = () => {
     setSelectedImageUri(null);
     setSelectedImageBase64(null);
+    setSelectedPdf(null);
+    setSelectedPdfData(null);
   };
 
   const handleNewChat = async () => {
     await startNewChat();
-    clearSelectedImage();
+    clearAttachments();
     setSidebarVisible(false);
   };
 
@@ -82,8 +99,53 @@ export default function HomeScreen() {
     conversationId: string
   ) => {
     await selectConversation(conversationId);
-    clearSelectedImage();
+    clearAttachments();
     setSidebarVisible(false);
+  };
+
+  const readBlobAsDataUrl = (
+    blob: Blob
+  ): Promise<string> => {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+
+      reader.onload = () => {
+        if (typeof reader.result === "string") {
+          resolve(reader.result);
+        } else {
+          reject(
+            new Error("The PDF could not be converted.")
+          );
+        }
+      };
+
+      reader.onerror = () => {
+        reject(
+          reader.error ||
+            new Error("The PDF could not be read.")
+        );
+      };
+
+      reader.readAsDataURL(blob);
+    });
+  };
+
+  const convertPdfToDataUrl = async (
+    asset: DocumentPicker.DocumentPickerAsset
+  ) => {
+    if (Platform.OS === "web" && asset.file) {
+      return readBlobAsDataUrl(asset.file);
+    }
+
+    const response = await fetch(asset.uri);
+
+    if (!response.ok) {
+      throw new Error("The selected PDF could not be opened.");
+    }
+
+    const blob = await response.blob();
+
+    return readBlobAsDataUrl(blob);
   };
 
   const pickImage = async () => {
@@ -101,6 +163,7 @@ export default function HomeScreen() {
 
     const asset = result.assets[0];
 
+    clearAttachments();
     setSelectedImageUri(asset.uri);
 
     if (asset.base64) {
@@ -110,24 +173,75 @@ export default function HomeScreen() {
       setSelectedImageBase64(
         `data:${mimeType};base64,${asset.base64}`
       );
-    } else {
-      setSelectedImageBase64(null);
+    }
+  };
+
+  const pickPdf = async () => {
+    try {
+      const result =
+        await DocumentPicker.getDocumentAsync({
+          type: "application/pdf",
+          copyToCacheDirectory: true,
+          multiple: false,
+        });
+
+      if (result.canceled) {
+        return;
+      }
+
+      const asset = result.assets[0];
+
+      clearAttachments();
+      setSelectedPdf(asset);
+
+      const pdfData =
+        await convertPdfToDataUrl(asset);
+
+      setSelectedPdfData(pdfData);
+    } catch (error) {
+      console.log("PDF selection error:", error);
+
+      clearAttachments();
+
+      Alert.alert(
+        "PDF error",
+        "BieChat could not read this PDF. Please try another file."
+      );
     }
   };
 
   const handleSendMessage = async () => {
+    let pdfAttachment: PdfAttachment | null = null;
+
+    if (selectedPdf) {
+      if (!selectedPdfData) {
+        Alert.alert(
+          "PDF not ready",
+          "Please wait a moment and try sending again."
+        );
+        return;
+      }
+
+      pdfAttachment = {
+        name: selectedPdf.name,
+        data: selectedPdfData,
+      };
+    }
+
     const sent = await sendMessage(
-      selectedImageBase64
+      selectedImageBase64,
+      pdfAttachment
     );
 
     if (sent) {
-      clearSelectedImage();
+      clearAttachments();
     }
   };
 
   const startVoiceInput = () => {
     if (Platform.OS !== "web") {
-      alert(
+      Alert.alert(
+        "Voice input",
         "Voice input for the phone version will be added next."
       );
       return;
@@ -138,7 +252,8 @@ export default function HomeScreen() {
       window.webkitSpeechRecognition;
 
     if (!SpeechRecognition) {
-      alert(
+      Alert.alert(
+        "Voice input",
         "Speech recognition is not supported in this browser."
       );
       return;
@@ -230,8 +345,46 @@ export default function HomeScreen() {
           />
 
           <Pressable
-            style={styles.removeImageButton}
-            onPress={clearSelectedImage}
+            style={styles.removeAttachmentButton}
+            onPress={clearAttachments}
+          >
+            <FontAwesome6
+              name="xmark"
+              size={14}
+              color="white"
+            />
+          </Pressable>
+        </View>
+      )}
+
+      {selectedPdf && (
+        <View style={styles.pdfPreviewContainer}>
+          <View style={styles.pdfIconContainer}>
+            <FontAwesome6
+              name="file-pdf"
+              size={24}
+              color="#F87171"
+            />
+          </View>
+
+          <View style={styles.pdfTextContainer}>
+            <Text
+              style={styles.pdfName}
+              numberOfLines={1}
+            >
+              {selectedPdf.name}
+            </Text>
+
+            <Text style={styles.pdfLabel}>
+              {selectedPdfData
+                ? "PDF ready"
+                : "Preparing PDF..."}
+            </Text>
+          </View>
+
+          <Pressable
+            style={styles.pdfRemoveButton}
+            onPress={clearAttachments}
           >
             <FontAwesome6
               name="xmark"
@@ -243,6 +396,18 @@ export default function HomeScreen() {
       )}
 
       <View style={styles.inputContainer}>
+        <TouchableOpacity
+          style={styles.iconButton}
+          onPress={pickPdf}
+          disabled={isTyping}
+        >
+          <FontAwesome6
+            name="file-pdf"
+            size={17}
+            color="white"
+          />
+        </TouchableOpacity>
+
         <TouchableOpacity
           style={styles.iconButton}
           onPress={pickImage}
@@ -261,6 +426,8 @@ export default function HomeScreen() {
           placeholder={
             isListening
               ? "Listening..."
+              : selectedPdf
+              ? "Ask something about this PDF..."
               : selectedImageUri
               ? "Ask something about this image..."
               : "Type a message..."
@@ -298,7 +465,8 @@ export default function HomeScreen() {
         <TouchableOpacity
           style={[
             styles.button,
-            isTyping && styles.disabledButton,
+            isTyping &&
+              styles.disabledButton,
           ]}
           onPress={handleSendMessage}
           disabled={isTyping}
@@ -369,7 +537,7 @@ const styles = StyleSheet.create({
     borderColor: "#3B82F6",
   },
 
-  removeImageButton: {
+  removeAttachmentButton: {
     position: "absolute",
     top: -7,
     right: -7,
@@ -379,6 +547,54 @@ const styles = StyleSheet.create({
     backgroundColor: "#DC2626",
     justifyContent: "center",
     alignItems: "center",
+  },
+
+  pdfPreviewContainer: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginHorizontal: 16,
+    marginBottom: 8,
+    padding: 12,
+    borderRadius: 12,
+    backgroundColor: "#1F2937",
+    borderWidth: 1,
+    borderColor: "#374151",
+  },
+
+  pdfIconContainer: {
+    width: 42,
+    height: 42,
+    borderRadius: 10,
+    backgroundColor: "#374151",
+    justifyContent: "center",
+    alignItems: "center",
+    marginRight: 10,
+  },
+
+  pdfTextContainer: {
+    flex: 1,
+  },
+
+  pdfName: {
+    color: "white",
+    fontSize: 14,
+    fontWeight: "600",
+  },
+
+  pdfLabel: {
+    color: "#9CA3AF",
+    fontSize: 12,
+    marginTop: 3,
+  },
+
+  pdfRemoveButton: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: "#DC2626",
+    justifyContent: "center",
+    alignItems: "center",
+    marginLeft: 8,
   },
 
   inputContainer: {
@@ -409,6 +625,7 @@ const styles = StyleSheet.create({
     backgroundColor: "#374151",
     justifyContent: "center",
     alignItems: "center",
+    marginRight: 8,
   },
 
   voiceButton: {

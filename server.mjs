@@ -9,8 +9,8 @@ const app = express();
 
 app.use(cors());
 
-// Images can be large when converted to Base64.
-app.use(express.json({ limit: "20mb" }));
+// Images and PDFs sent as Base64 can be large.
+app.use(express.json({ limit: "50mb" }));
 
 const client = new OpenAI({
   apiKey: process.env.OPENAI_API_KEY,
@@ -18,7 +18,8 @@ const client = new OpenAI({
 
 app.post("/chat", async (req, res) => {
   try {
-    const { message, image } = req.body;
+    const { message, image, pdf } = req.body;
+    console.log("PDF received:", pdf);
 
     const cleanMessage =
       typeof message === "string"
@@ -31,16 +32,29 @@ app.post("/chat", async (req, res) => {
       typeof image === "string" &&
       image.startsWith("data:image/");
 
-    if (!hasMessage && !hasImage) {
+    const hasPdf =
+      pdf &&
+      typeof pdf.name === "string" &&
+      pdf.name.trim().length > 0 &&
+      typeof pdf.data === "string" &&
+      pdf.data.startsWith(
+        "data:application/pdf;base64,"
+      );
+
+    if (!hasMessage && !hasImage && !hasPdf) {
       return res.status(400).json({
-        reply: "Please enter a message or select an image.",
+        reply:
+          "Please enter a message or select an image or PDF.",
       });
     }
 
     console.log("✅ Chat request received", {
       message: cleanMessage,
       hasImage,
+      hasPdf,
       imageLength: hasImage ? image.length : 0,
+      pdfName: hasPdf ? pdf.name : null,
+      pdfLength: hasPdf ? pdf.data.length : 0,
     });
 
     const greetingPattern =
@@ -57,9 +71,9 @@ app.post("/chat", async (req, res) => {
       ? `
 You are BieChat, a friendly, intelligent, and helpful AI assistant.
 
-The user has greeted you or asked who you are, so you may briefly introduce yourself as BieChat.
+The user greeted you or asked who you are, so you may briefly introduce yourself as BieChat.
 
-Keep the introduction natural and short. Then respond to the user's request.
+Keep your introduction natural and short. Then respond to the user's request.
 
 Do not say that Abigaelle created the underlying AI model.
 `
@@ -74,17 +88,27 @@ Do not repeat your name unless the user specifically asks who you are.
 
 Be concise unless the user requests more detail.
 
-When analyzing an image, describe only what you can reasonably observe. Clearly state uncertainty when necessary.
+When analyzing an image, describe only what you can reasonably observe and clearly state uncertainty when necessary.
+
+When analyzing a PDF, base your answer on the document. If the requested information is not present in the PDF, say that clearly instead of guessing.
 `;
 
-    const userContent = [
-      {
-        type: "input_text",
-        text: hasMessage
-          ? cleanMessage
-          : "Please describe and explain this image.",
-      },
-    ];
+    const defaultPrompt = hasPdf
+      ? "Please summarize and explain this PDF."
+      : hasImage
+      ? "Please describe and explain this image."
+      : cleanMessage;
+
+    const userContent = [];
+
+    if (hasPdf) {
+      userContent.push({
+        type: "input_file",
+        filename: pdf.name,
+        file_data: pdf.data,
+        detail: "auto",
+      });
+    }
 
     if (hasImage) {
       userContent.push({
@@ -92,6 +116,13 @@ When analyzing an image, describe only what you can reasonably observe. Clearly 
         image_url: image,
       });
     }
+
+    userContent.push({
+      type: "input_text",
+      text: hasMessage
+        ? cleanMessage
+        : defaultPrompt,
+    });
 
     const response = await client.responses.create({
       model: "gpt-4.1-mini",
