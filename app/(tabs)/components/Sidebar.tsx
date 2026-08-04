@@ -1,7 +1,11 @@
+import { useMemo, useState } from "react";
 import {
   FlatList,
+  Platform,
+  Pressable,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
@@ -16,6 +20,7 @@ type SidebarProps = {
   onNewChat: () => void;
   onSelectChat: (conversationId: string) => void;
   onDeleteChat: (conversationId: string) => void;
+  onTogglePin: (conversationId: string) => void;
 };
 
 export default function Sidebar({
@@ -26,7 +31,25 @@ export default function Sidebar({
   onNewChat,
   onSelectChat,
   onDeleteChat,
+  onTogglePin,
 }: SidebarProps) {
+  const [searchText, setSearchText] = useState("");
+  const [hoveredChatId, setHoveredChatId] = useState<string | null>(
+    null
+  );
+
+  const filteredConversations = useMemo(() => {
+    const search = searchText.trim().toLowerCase();
+
+    if (search === "") {
+      return conversations;
+    }
+
+    return conversations.filter((conversation) =>
+      conversation.title.toLowerCase().includes(search)
+    );
+  }, [conversations, searchText]);
+
   if (!visible) {
     return null;
   }
@@ -49,39 +72,86 @@ export default function Sidebar({
           <Text style={styles.newChatText}>+ New Chat</Text>
         </TouchableOpacity>
 
+        <TextInput
+          value={searchText}
+          onChangeText={setSearchText}
+          placeholder="Search conversations..."
+          placeholderTextColor="#9CA3AF"
+          style={styles.searchInput}
+        />
+
         <Text style={styles.sectionTitle}>Conversations</Text>
 
         <FlatList
-          data={conversations}
+          data={filteredConversations}
           keyExtractor={(item) => item.id}
           showsVerticalScrollIndicator={false}
-          renderItem={({ item }) => (
-            <View
-              style={[
-                styles.conversationRow,
-                item.id === activeChatId &&
-                  styles.activeConversation,
-              ]}
-            >
-              <TouchableOpacity
-                style={styles.conversationButton}
-                onPress={() => onSelectChat(item.id)}
-              >
-                <Text
-                  style={styles.conversationTitle}
-                  numberOfLines={1}
-                >
-                  {item.title}
-                </Text>
-              </TouchableOpacity>
+          ListEmptyComponent={
+            <Text style={styles.emptyText}>
+              No conversations found.
+            </Text>
+          }
+          renderItem={({ item }) => {
+            const showActions =
+              Platform.OS !== "web" ||
+              hoveredChatId === item.id;
 
-              <TouchableOpacity
-                onPress={() => onDeleteChat(item.id)}
+            return (
+              <View
+                style={[
+                  styles.conversationRow,
+                  item.id === activeChatId &&
+                    styles.activeConversation,
+                ]}
+                {...(Platform.OS === "web"
+                  ? {
+                      onMouseEnter: () =>
+                        setHoveredChatId(item.id),
+                      onMouseLeave: () =>
+                        setHoveredChatId(null),
+                    }
+                  : {})}
               >
-                <Text style={styles.deleteButton}>🗑️</Text>
-              </TouchableOpacity>
-            </View>
-          )}
+                <TouchableOpacity
+                  style={styles.conversationButton}
+                  onPress={() => onSelectChat(item.id)}
+                >
+                  <View style={styles.titleRow}>
+                    {item.pinned && (
+                      <Text style={styles.pinnedIndicator}>📌</Text>
+                    )}
+
+                    <Text
+                      style={styles.conversationTitle}
+                      numberOfLines={1}
+                    >
+                      {item.title}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+
+                {showActions && (
+                  <View style={styles.actions}>
+                    <Pressable
+                      style={styles.actionButton}
+                      onPress={() => onTogglePin(item.id)}
+                    >
+                      <Text style={styles.actionIcon}>
+                        {item.pinned ? "📍" : "📌"}
+                      </Text>
+                    </Pressable>
+
+                    <Pressable
+                      style={styles.actionButton}
+                      onPress={() => onDeleteChat(item.id)}
+                    >
+                      <Text style={styles.actionIcon}>🗑️</Text>
+                    </Pressable>
+                  </View>
+                )}
+              </View>
+            );
+          }}
         />
       </View>
 
@@ -102,7 +172,7 @@ const styles = StyleSheet.create({
   },
 
   sidebar: {
-    width: 300,
+    width: 320,
     height: "100%",
     backgroundColor: "#111827",
     paddingTop: 55,
@@ -139,7 +209,7 @@ const styles = StyleSheet.create({
     paddingVertical: 13,
     paddingHorizontal: 14,
     borderRadius: 10,
-    marginBottom: 28,
+    marginBottom: 14,
   },
 
   newChatText: {
@@ -147,6 +217,17 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: "bold",
     textAlign: "center",
+  },
+
+  searchInput: {
+    backgroundColor: "#1F2937",
+    color: "white",
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: "#374151",
+    marginBottom: 20,
   },
 
   sectionTitle: {
@@ -157,6 +238,7 @@ const styles = StyleSheet.create({
   },
 
   conversationRow: {
+    minHeight: 48,
     flexDirection: "row",
     alignItems: "center",
     backgroundColor: "#1F2937",
@@ -176,13 +258,41 @@ const styles = StyleSheet.create({
     paddingVertical: 13,
   },
 
+  titleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    flex: 1,
+  },
+
+  pinnedIndicator: {
+    fontSize: 13,
+    marginRight: 6,
+  },
+
   conversationTitle: {
     color: "white",
     fontSize: 15,
+    flexShrink: 1,
   },
 
-  deleteButton: {
-    fontSize: 16,
-    paddingLeft: 8,
+  actions: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginLeft: 6,
+  },
+
+  actionButton: {
+    paddingHorizontal: 5,
+    paddingVertical: 8,
+  },
+
+  actionIcon: {
+    fontSize: 15,
+  },
+
+  emptyText: {
+    color: "#9CA3AF",
+    textAlign: "center",
+    marginTop: 20,
   },
 });

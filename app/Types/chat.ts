@@ -10,4 +10,5 @@ export type Conversation = {
   title: string;
   messages: ChatMessage[];
   updatedAt: number;
+  pinned: boolean;
 };

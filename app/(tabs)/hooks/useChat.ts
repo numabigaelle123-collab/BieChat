@@ -11,6 +11,18 @@ import type {
     Conversation,
 } from "../types/chat";
 
+const sortConversations = (
+  conversations: Conversation[]
+) => {
+  return [...conversations].sort((first, second) => {
+    if (first.pinned !== second.pinned) {
+      return first.pinned ? -1 : 1;
+    }
+
+    return second.updatedAt - first.updatedAt;
+  });
+};
+
 const createWelcomeMessage = (): ChatMessage => ({
   id: `${Date.now()}-welcome`,
   text: "👋 Hi! I'm BieChat. How can I help you today?",
@@ -23,6 +35,7 @@ const createNewConversation = (): Conversation => ({
   title: "New Chat",
   messages: [createWelcomeMessage()],
   updatedAt: Date.now(),
+  pinned: false,
 });
 
 export function useChat() {
@@ -47,18 +60,23 @@ export function useChat() {
   const normalizeConversations = (
     savedConversations: Conversation[]
   ): Conversation[] => {
-    return savedConversations.map((conversation) => ({
-      ...conversation,
-      messages: conversation.messages.map(
-        (savedMessage) => ({
-          ...savedMessage,
-          createdAt:
-            savedMessage.createdAt ??
-            conversation.updatedAt ??
-            Date.now(),
-        })
-      ),
-    }));
+    const normalized = savedConversations.map(
+      (conversation) => ({
+        ...conversation,
+        pinned: conversation.pinned ?? false,
+        messages: conversation.messages.map(
+          (savedMessage) => ({
+            ...savedMessage,
+            createdAt:
+              savedMessage.createdAt ??
+              conversation.updatedAt ??
+              Date.now(),
+          })
+        ),
+      })
+    );
+
+    return sortConversations(normalized);
   };
 
   const initializeConversations = async () => {
@@ -87,6 +105,12 @@ export function useChat() {
               : parsed[0].id;
 
           setActiveChatId(selectedChatId);
+
+          await saveConversations(
+            parsed,
+            selectedChatId
+          );
+
           return;
         }
       }
@@ -119,10 +143,10 @@ export function useChat() {
     const newConversation =
       createNewConversation();
 
-    const updatedConversations = [
+    const updatedConversations = sortConversations([
       newConversation,
       ...conversations,
-    ];
+    ]);
 
     setConversations(updatedConversations);
     setActiveChatId(newConversation.id);
@@ -173,13 +197,35 @@ export function useChat() {
     );
   };
 
+  const togglePinConversation = async (
+    conversationId: string
+  ) => {
+    const updatedConversations = sortConversations(
+      conversations.map((conversation) =>
+        conversation.id === conversationId
+          ? {
+              ...conversation,
+              pinned: !conversation.pinned,
+            }
+          : conversation
+      )
+    );
+
+    setConversations(updatedConversations);
+
+    await saveConversations(
+      updatedConversations,
+      activeChatId
+    );
+  };
+
   const updateAndSaveConversation = async (
     conversationId: string,
     updatedMessages: ChatMessage[],
     updatedTitle?: string
   ) => {
-    const updatedConversations = conversations
-      .map((conversation) => {
+    const updatedConversations = sortConversations(
+      conversations.map((conversation) => {
         if (conversation.id !== conversationId) {
           return conversation;
         }
@@ -192,10 +238,7 @@ export function useChat() {
           updatedAt: Date.now(),
         };
       })
-      .sort(
-        (first, second) =>
-          second.updatedAt - first.updatedAt
-      );
+    );
 
     setConversations(updatedConversations);
 
@@ -211,9 +254,13 @@ export function useChat() {
     conversationId: string,
     messagesBeforeReply: ChatMessage[],
     userText: string,
-    currentConversations: Conversation[]
+    currentConversations: Conversation[],
+    image?: string | null
   ) => {
-    const reply = await requestBieChatReply(userText);
+    const reply = await requestBieChatReply(
+      userText,
+      image
+    );
 
     const botMessage: ChatMessage = {
       id: `${Date.now()}-bot`,
@@ -227,21 +274,17 @@ export function useChat() {
       botMessage,
     ];
 
-    const updatedConversations =
-      currentConversations
-        .map((conversation) =>
-          conversation.id === conversationId
-            ? {
-                ...conversation,
-                messages: messagesWithReply,
-                updatedAt: Date.now(),
-              }
-            : conversation
-        )
-        .sort(
-          (first, second) =>
-            second.updatedAt - first.updatedAt
-        );
+    const updatedConversations = sortConversations(
+      currentConversations.map((conversation) =>
+        conversation.id === conversationId
+          ? {
+              ...conversation,
+              messages: messagesWithReply,
+              updatedAt: Date.now(),
+            }
+          : conversation
+      )
+    );
 
     setConversations(updatedConversations);
 
@@ -251,23 +294,33 @@ export function useChat() {
     );
   };
 
-  const sendMessage = async () => {
+  const sendMessage = async (
+    image?: string | null
+  ) => {
     const trimmedMessage = message.trim();
+    const hasImage =
+      typeof image === "string" && image.length > 0;
 
     if (
-      trimmedMessage === "" ||
+      (!trimmedMessage && !hasImage) ||
       isTyping ||
       !activeConversation
     ) {
-      return;
+      return false;
     }
 
     const conversationId =
       activeConversation.id;
 
+    const displayedText =
+      trimmedMessage ||
+      "Please describe and explain this image.";
+
     const userMessage: ChatMessage = {
       id: `${Date.now()}-user`,
-      text: trimmedMessage,
+      text: hasImage
+        ? `📷 ${displayedText}`
+        : displayedText,
       sender: "user",
       createdAt: Date.now(),
     };
@@ -279,7 +332,7 @@ export function useChat() {
 
     const newTitle =
       activeConversation.title === "New Chat"
-        ? trimmedMessage.slice(0, 30)
+        ? displayedText.slice(0, 30)
         : activeConversation.title;
 
     setMessage("");
@@ -296,11 +349,15 @@ export function useChat() {
       await addBotReply(
         conversationId,
         messagesWithUser,
-        userMessage.text,
-        currentConversations
+        displayedText,
+        currentConversations,
+        image
       );
+
+      return true;
     } catch (error) {
       console.log("Chat error:", error);
+      return false;
     } finally {
       setIsTyping(false);
     }
@@ -457,6 +514,7 @@ export function useChat() {
     startNewChat,
     selectConversation,
     deleteConversation,
+    togglePinConversation,
     sendMessage,
     regenerateResponse,
     editMessage,

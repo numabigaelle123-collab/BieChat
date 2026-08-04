@@ -1,6 +1,11 @@
+import { FontAwesome6 } from "@expo/vector-icons";
+import * as ImagePicker from "expo-image-picker";
 import { useEffect, useRef, useState } from "react";
 import {
   FlatList,
+  Image,
+  Platform,
+  Pressable,
   StyleSheet,
   Text,
   TextInput,
@@ -14,12 +19,23 @@ import Sidebar from "./components/Sidebar";
 import { useChat } from "./hooks/useChat";
 import type { ChatMessage } from "./types/chat";
 
-export default function HomeScreen() {
-  const [sidebarVisible, setSidebarVisible] =
-    useState(false);
+declare global {
+  interface Window {
+    SpeechRecognition?: any;
+    webkitSpeechRecognition?: any;
+  }
+}
 
-  const flatListRef =
-    useRef<FlatList<ChatMessage>>(null);
+export default function HomeScreen() {
+  const [sidebarVisible, setSidebarVisible] = useState(false);
+  const [isListening, setIsListening] = useState(false);
+  const [selectedImageUri, setSelectedImageUri] =
+    useState<string | null>(null);
+  const [selectedImageBase64, setSelectedImageBase64] =
+    useState<string | null>(null);
+
+  const flatListRef = useRef<FlatList<ChatMessage>>(null);
+  const recognitionRef = useRef<any>(null);
 
   const {
     message,
@@ -31,6 +47,7 @@ export default function HomeScreen() {
     startNewChat,
     selectConversation,
     deleteConversation,
+    togglePinConversation,
     sendMessage,
     regenerateResponse,
     editMessage,
@@ -50,8 +67,14 @@ export default function HomeScreen() {
     return () => clearTimeout(timer);
   }, [messages, isTyping]);
 
+  const clearSelectedImage = () => {
+    setSelectedImageUri(null);
+    setSelectedImageBase64(null);
+  };
+
   const handleNewChat = async () => {
     await startNewChat();
+    clearSelectedImage();
     setSidebarVisible(false);
   };
 
@@ -59,7 +82,109 @@ export default function HomeScreen() {
     conversationId: string
   ) => {
     await selectConversation(conversationId);
+    clearSelectedImage();
     setSidebarVisible(false);
+  };
+
+  const pickImage = async () => {
+    const result =
+      await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        allowsEditing: false,
+        quality: 0.8,
+        base64: true,
+      });
+
+    if (result.canceled) {
+      return;
+    }
+
+    const asset = result.assets[0];
+
+    setSelectedImageUri(asset.uri);
+
+    if (asset.base64) {
+      const mimeType =
+        asset.mimeType || "image/jpeg";
+
+      setSelectedImageBase64(
+        `data:${mimeType};base64,${asset.base64}`
+      );
+    } else {
+      setSelectedImageBase64(null);
+    }
+  };
+
+  const handleSendMessage = async () => {
+    const sent = await sendMessage(
+      selectedImageBase64
+    );
+
+    if (sent) {
+      clearSelectedImage();
+    }
+  };
+
+  const startVoiceInput = () => {
+    if (Platform.OS !== "web") {
+      alert(
+        "Voice input for the phone version will be added next."
+      );
+      return;
+    }
+
+    const SpeechRecognition =
+      window.SpeechRecognition ||
+      window.webkitSpeechRecognition;
+
+    if (!SpeechRecognition) {
+      alert(
+        "Speech recognition is not supported in this browser."
+      );
+      return;
+    }
+
+    const recognition = new SpeechRecognition();
+
+    recognition.lang = "en-US";
+    recognition.continuous = false;
+    recognition.interimResults = false;
+
+    recognition.onstart = () => {
+      setIsListening(true);
+    };
+
+    recognition.onresult = (event: any) => {
+      const spokenText =
+        event.results[0][0].transcript;
+
+      setMessage((currentMessage: string) =>
+        currentMessage
+          ? `${currentMessage} ${spokenText}`
+          : spokenText
+      );
+    };
+
+    recognition.onerror = (event: any) => {
+      console.log(
+        "Speech recognition error:",
+        event.error
+      );
+
+      setIsListening(false);
+    };
+
+    recognition.onend = () => {
+      setIsListening(false);
+    };
+
+    recognitionRef.current = recognition;
+    recognition.start();
+  };
+
+  const stopVoiceInput = () => {
+    recognitionRef.current?.stop();
+    setIsListening(false);
   };
 
   return (
@@ -97,23 +222,85 @@ export default function HomeScreen() {
         }
       />
 
+      {selectedImageUri && (
+        <View style={styles.imagePreviewContainer}>
+          <Image
+            source={{ uri: selectedImageUri }}
+            style={styles.imagePreview}
+          />
+
+          <Pressable
+            style={styles.removeImageButton}
+            onPress={clearSelectedImage}
+          >
+            <FontAwesome6
+              name="xmark"
+              size={14}
+              color="white"
+            />
+          </Pressable>
+        </View>
+      )}
+
       <View style={styles.inputContainer}>
+        <TouchableOpacity
+          style={styles.iconButton}
+          onPress={pickImage}
+          disabled={isTyping}
+        >
+          <FontAwesome6
+            name="image"
+            size={17}
+            color="white"
+          />
+        </TouchableOpacity>
+
         <TextInput
           value={message}
           onChangeText={setMessage}
-          placeholder="Type a message..."
+          placeholder={
+            isListening
+              ? "Listening..."
+              : selectedImageUri
+              ? "Ask something about this image..."
+              : "Type a message..."
+          }
           placeholderTextColor="#888"
           style={styles.input}
-          onSubmitEditing={sendMessage}
+          onSubmitEditing={handleSendMessage}
           editable={!isTyping}
         />
+
+        <TouchableOpacity
+          style={[
+            styles.voiceButton,
+            isListening &&
+              styles.listeningButton,
+          ]}
+          onPress={
+            isListening
+              ? stopVoiceInput
+              : startVoiceInput
+          }
+          disabled={isTyping}
+        >
+          <FontAwesome6
+            name={
+              isListening
+                ? "stop"
+                : "microphone"
+            }
+            size={17}
+            color="white"
+          />
+        </TouchableOpacity>
 
         <TouchableOpacity
           style={[
             styles.button,
             isTyping && styles.disabledButton,
           ]}
-          onPress={sendMessage}
+          onPress={handleSendMessage}
           disabled={isTyping}
         >
           <Text style={styles.buttonText}>
@@ -132,6 +319,7 @@ export default function HomeScreen() {
         onNewChat={handleNewChat}
         onSelectChat={handleSelectConversation}
         onDeleteChat={deleteConversation}
+        onTogglePin={togglePinConversation}
       />
     </View>
   );
@@ -166,8 +354,36 @@ const styles = StyleSheet.create({
     fontStyle: "italic",
   },
 
+  imagePreviewContainer: {
+    alignSelf: "flex-start",
+    marginLeft: 16,
+    marginBottom: 8,
+    position: "relative",
+  },
+
+  imagePreview: {
+    width: 120,
+    height: 120,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "#3B82F6",
+  },
+
+  removeImageButton: {
+    position: "absolute",
+    top: -7,
+    right: -7,
+    width: 25,
+    height: 25,
+    borderRadius: 13,
+    backgroundColor: "#DC2626",
+    justifyContent: "center",
+    alignItems: "center",
+  },
+
   inputContainer: {
     flexDirection: "row",
+    alignItems: "center",
     paddingHorizontal: 15,
     paddingTop: 10,
     paddingBottom: 25,
@@ -183,10 +399,34 @@ const styles = StyleSheet.create({
     paddingHorizontal: 15,
     paddingVertical: 12,
     borderRadius: 20,
-    marginRight: 10,
+    marginHorizontal: 8,
+  },
+
+  iconButton: {
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    backgroundColor: "#374151",
+    justifyContent: "center",
+    alignItems: "center",
+  },
+
+  voiceButton: {
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    backgroundColor: "#374151",
+    justifyContent: "center",
+    alignItems: "center",
+    marginRight: 8,
+  },
+
+  listeningButton: {
+    backgroundColor: "#DC2626",
   },
 
   button: {
+    height: 46,
     backgroundColor: "#2563EB",
     justifyContent: "center",
     paddingHorizontal: 20,

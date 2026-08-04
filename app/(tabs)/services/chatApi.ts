@@ -3,7 +3,8 @@ type ChatResponse = {
 };
 
 export async function requestBieChatReply(
-  message: string
+  message: string,
+  image?: string | null
 ): Promise<string> {
   const response = await fetch("http://localhost:3001/chat", {
     method: "POST",
@@ -12,6 +13,7 @@ export async function requestBieChatReply(
     },
     body: JSON.stringify({
       message,
+      image,
     }),
   });
 
