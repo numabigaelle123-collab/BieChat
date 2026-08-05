@@ -339,12 +339,24 @@ export function useChat() {
       : displayedText;
 
     const userMessage: ChatMessage = {
-      id: `${Date.now()}-user`,
-      text: attachmentLabel,
-      sender: "user",
-      createdAt: Date.now(),
-    };
-
+  id: `${Date.now()}-user`,
+  text: attachmentLabel,
+  sender: "user",
+  createdAt: Date.now(),
+  attachment: hasPdf
+    ? {
+        type: "pdf",
+        name: pdf!.name,
+        uri: pdf!.data,
+      }
+    : hasImage
+    ? {
+        type: "image",
+        name: "Image",
+        uri: image!,
+      }
+    : undefined,
+};
     const messagesWithUser = [
       ...activeConversation.messages,
       userMessage,

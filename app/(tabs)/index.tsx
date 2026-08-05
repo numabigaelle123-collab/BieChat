@@ -233,10 +233,10 @@ export default function HomeScreen() {
       pdfAttachment
     );
 
-    if (sent) {
-      clearAttachments();
-    }
-  };
+    if (sent && !selectedPdf) {
+  clearAttachments();
+}
+};
 
   const startVoiceInput = () => {
     if (Platform.OS !== "web") {
@@ -318,13 +318,14 @@ export default function HomeScreen() {
         contentContainerStyle={styles.messageList}
         renderItem={({ item }) => (
           <ChatBubble
-            id={item.id}
-            text={item.text}
-            sender={item.sender}
-            createdAt={item.createdAt}
-            onRegenerate={regenerateResponse}
-            onEdit={editMessage}
-          />
+  id={item.id}
+  text={item.text}
+  sender={item.sender}
+  createdAt={item.createdAt}
+  attachment={item.attachment}
+  onRegenerate={regenerateResponse}
+  onEdit={editMessage}
+/>
         )}
         ListFooterComponent={
           isTyping ? (

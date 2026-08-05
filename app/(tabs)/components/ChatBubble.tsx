@@ -2,20 +2,27 @@ import { FontAwesome6 } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
 import { useState } from "react";
 import {
-    Platform,
-    Pressable,
-    StyleSheet,
-    Text,
-    TextInput,
-    TouchableOpacity,
-    View,
+  Image,
+  Linking,
+  Modal,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
 } from "react-native";
 
 import type { ChatMessage } from "../types/chat";
 
 type ChatBubbleProps = Pick<
   ChatMessage,
-  "id" | "text" | "sender" | "createdAt"
+  | "id"
+  | "text"
+  | "sender"
+  | "createdAt"
+  | "attachment"
 > & {
   onRegenerate: (messageId: string) => void;
   onEdit: (messageId: string, newText: string) => void;
@@ -26,6 +33,7 @@ export default function ChatBubble({
   text,
   sender,
   createdAt,
+  attachment,
   onRegenerate,
   onEdit,
 }: ChatBubbleProps) {
@@ -35,6 +43,8 @@ export default function ChatBubble({
   const [copied, setCopied] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [editedText, setEditedText] = useState(text);
+  const [imageModalVisible, setImageModalVisible] =
+    useState(false);
 
   const time = new Date(createdAt).toLocaleTimeString([], {
     hour: "numeric",
@@ -73,171 +83,317 @@ export default function ChatBubble({
     setIsEditing(false);
   };
 
+  const openPdf = async () => {
+    if (
+      !attachment ||
+      attachment.type !== "pdf"
+    ) {
+      return;
+    }
+
+    try {
+      if (
+        Platform.OS === "web" &&
+        typeof window !== "undefined"
+      ) {
+        const newWindow = window.open(
+          attachment.uri,
+          "_blank"
+        );
+
+        if (!newWindow) {
+          alert(
+            "Please allow pop-ups so BieChat can open this PDF."
+          );
+        }
+
+        return;
+      }
+
+      const canOpen = await Linking.canOpenURL(
+        attachment.uri
+      );
+
+      if (canOpen) {
+        await Linking.openURL(attachment.uri);
+      }
+    } catch (error) {
+      console.log("Could not open PDF:", error);
+    }
+  };
+
   return (
-    <View
-      style={[
-        styles.messageRow,
-        isUser
-          ? styles.userMessageRow
-          : styles.botMessageRow,
-      ]}
-    >
-      {!isUser && (
-        <View style={styles.botAvatar}>
-          <FontAwesome6
-            name="glasses"
-            size={16}
-            color="#60A5FA"
-          />
-        </View>
-      )}
-
+    <>
       <View
-        style={styles.messageContent}
-        {...(Platform.OS === "web"
-          ? {
-              onMouseEnter: () => setShowActions(true),
-              onMouseLeave: () => setShowActions(false),
-            }
-          : {})}
+        style={[
+          styles.messageRow,
+          isUser
+            ? styles.userMessageRow
+            : styles.botMessageRow,
+        ]}
       >
-        <Text
-          style={[
-            styles.senderName,
-            isUser
-              ? styles.userSenderName
-              : styles.botSenderName,
-          ]}
-        >
-          {isUser ? "You" : "BieChat"}
-        </Text>
-
-        {isEditing ? (
-          <View style={styles.editContainer}>
-            <TextInput
-              value={editedText}
-              onChangeText={setEditedText}
-              style={styles.editInput}
-              multiline
-              autoFocus
-              placeholder="Edit your message"
-              placeholderTextColor="#94A3B8"
+        {!isUser && (
+          <View style={styles.botAvatar}>
+            <FontAwesome6
+              name="glasses"
+              size={16}
+              color="#60A5FA"
             />
-
-            <View style={styles.editButtons}>
-              <TouchableOpacity
-                style={styles.cancelButton}
-                onPress={cancelEditing}
-              >
-                <Text style={styles.cancelButtonText}>
-                  Cancel
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.saveButton}
-                onPress={saveEdit}
-              >
-                <Text style={styles.saveButtonText}>
-                  Save
-                </Text>
-              </TouchableOpacity>
-            </View>
           </View>
-        ) : (
-          <>
-            <Pressable
-              onLongPress={() => setShowActions(true)}
-              delayLongPress={350}
-              style={[
-                styles.bubble,
-                isUser
-                  ? styles.userBubble
-                  : styles.botBubble,
-              ]}
-            >
-              <Text style={styles.messageText}>
-                {text}
-              </Text>
+        )}
 
-              <Text style={styles.timeText}>
-                {time}
-              </Text>
-            </Pressable>
+        <View
+          style={styles.messageContent}
+          {...(Platform.OS === "web"
+            ? {
+                onMouseEnter: () =>
+                  setShowActions(true),
+                onMouseLeave: () =>
+                  setShowActions(false),
+              }
+            : {})}
+        >
+          <Text
+            style={[
+              styles.senderName,
+              isUser
+                ? styles.userSenderName
+                : styles.botSenderName,
+            ]}
+          >
+            {isUser ? "You" : "BieChat"}
+          </Text>
 
-            {showActions && (
-              <View
+          {isEditing ? (
+            <View style={styles.editContainer}>
+              <TextInput
+                value={editedText}
+                onChangeText={setEditedText}
+                style={styles.editInput}
+                multiline
+                autoFocus
+                placeholder="Edit your message"
+                placeholderTextColor="#94A3B8"
+              />
+
+              <View style={styles.editButtons}>
+                <TouchableOpacity
+                  style={styles.cancelButton}
+                  onPress={cancelEditing}
+                >
+                  <Text
+                    style={styles.cancelButtonText}
+                  >
+                    Cancel
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.saveButton}
+                  onPress={saveEdit}
+                >
+                  <Text style={styles.saveButtonText}>
+                    Save
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          ) : (
+            <>
+              <Pressable
+                onLongPress={() =>
+                  setShowActions(true)
+                }
+                delayLongPress={350}
                 style={[
-                  styles.actions,
+                  styles.bubble,
                   isUser
-                    ? styles.userActions
-                    : styles.botActions,
+                    ? styles.userBubble
+                    : styles.botBubble,
                 ]}
               >
-                <Pressable
-                  onPress={copyMessage}
-                  style={styles.actionButton}
+                {attachment?.type === "image" && (
+                  <Pressable
+                    onPress={() =>
+                      setImageModalVisible(true)
+                    }
+                    style={styles.imageAttachmentButton}
+                  >
+                    <Image
+                      source={{
+                        uri: attachment.uri,
+                      }}
+                      style={styles.messageImage}
+                      resizeMode="cover"
+                    />
+
+                    <View style={styles.openImageLabel}>
+                      <FontAwesome6
+                        name="expand"
+                        size={12}
+                        color="white"
+                      />
+
+                      <Text
+                        style={styles.openImageText}
+                      >
+                        Open image
+                      </Text>
+                    </View>
+                  </Pressable>
+                )}
+
+                {attachment?.type === "pdf" && (
+                  <Pressable
+                    style={styles.pdfAttachment}
+                    onPress={openPdf}
+                  >
+                    <View style={styles.pdfIcon}>
+                      <FontAwesome6
+                        name="file-pdf"
+                        size={24}
+                        color="#F87171"
+                      />
+                    </View>
+
+                    <View style={styles.pdfDetails}>
+                      <Text
+                        style={styles.pdfName}
+                        numberOfLines={1}
+                      >
+                        {attachment.name}
+                      </Text>
+
+                      <Text style={styles.pdfOpenText}>
+                        Click to open PDF
+                      </Text>
+                    </View>
+
+                    <FontAwesome6
+                      name="arrow-up-right-from-square"
+                      size={13}
+                      color="#CBD5E1"
+                    />
+                  </Pressable>
+                )}
+
+                <Text style={styles.messageText}>
+                  {text}
+                </Text>
+
+                <Text style={styles.timeText}>
+                  {time}
+                </Text>
+              </Pressable>
+
+              {showActions && (
+                <View
+                  style={[
+                    styles.actions,
+                    isUser
+                      ? styles.userActions
+                      : styles.botActions,
+                  ]}
                 >
-                  <FontAwesome6
-                    name="copy"
-                    size={14}
-                    color="#CBD5E1"
-                  />
-
-                  <Text style={styles.actionText}>
-                    {copied ? "Copied" : "Copy"}
-                  </Text>
-                </Pressable>
-
-                {isUser && (
                   <Pressable
-                    onPress={startEditing}
+                    onPress={copyMessage}
                     style={styles.actionButton}
                   >
                     <FontAwesome6
-                      name="pen"
-                      size={13}
+                      name="copy"
+                      size={14}
                       color="#CBD5E1"
                     />
 
                     <Text style={styles.actionText}>
-                      Edit
+                      {copied ? "Copied" : "Copy"}
                     </Text>
                   </Pressable>
-                )}
 
-                {!isUser && (
-                  <Pressable
-                    onPress={() => onRegenerate(id)}
-                    style={styles.actionButton}
-                  >
-                    <FontAwesome6
-                      name="rotate-right"
-                      size={13}
-                      color="#CBD5E1"
-                    />
+                  {isUser && (
+                    <Pressable
+                      onPress={startEditing}
+                      style={styles.actionButton}
+                    >
+                      <FontAwesome6
+                        name="pen"
+                        size={13}
+                        color="#CBD5E1"
+                      />
 
-                    <Text style={styles.actionText}>
-                      Regenerate
-                    </Text>
-                  </Pressable>
-                )}
-              </View>
-            )}
-          </>
+                      <Text style={styles.actionText}>
+                        Edit
+                      </Text>
+                    </Pressable>
+                  )}
+
+                  {!isUser && (
+                    <Pressable
+                      onPress={() =>
+                        onRegenerate(id)
+                      }
+                      style={styles.actionButton}
+                    >
+                      <FontAwesome6
+                        name="rotate-right"
+                        size={13}
+                        color="#CBD5E1"
+                      />
+
+                      <Text style={styles.actionText}>
+                        Regenerate
+                      </Text>
+                    </Pressable>
+                  )}
+                </View>
+              )}
+            </>
+          )}
+        </View>
+
+        {isUser && (
+          <View style={styles.userAvatar}>
+            <FontAwesome6
+              name="user"
+              size={14}
+              color="white"
+            />
+          </View>
         )}
       </View>
 
-      {isUser && (
-        <View style={styles.userAvatar}>
-          <FontAwesome6
-            name="user"
-            size={14}
-            color="white"
-          />
+      <Modal
+        visible={imageModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() =>
+          setImageModalVisible(false)
+        }
+      >
+        <View style={styles.modalBackground}>
+          <Pressable
+            style={styles.modalCloseButton}
+            onPress={() =>
+              setImageModalVisible(false)
+            }
+          >
+            <FontAwesome6
+              name="xmark"
+              size={22}
+              color="white"
+            />
+          </Pressable>
+
+          {attachment?.type === "image" && (
+            <Image
+              source={{ uri: attachment.uri }}
+              style={styles.fullImage}
+              resizeMode="contain"
+            />
+          )}
         </View>
-      )}
-    </View>
+      </Modal>
+    </>
   );
 }
 
@@ -308,6 +464,75 @@ const styles = StyleSheet.create({
     fontSize: 10,
     textAlign: "right",
     marginTop: 5,
+  },
+
+  imageAttachmentButton: {
+    marginBottom: 10,
+  },
+
+  messageImage: {
+    width: 260,
+    height: 190,
+    borderRadius: 12,
+    backgroundColor: "#111827",
+  },
+
+  openImageLabel: {
+    position: "absolute",
+    right: 8,
+    bottom: 8,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    backgroundColor: "rgba(15, 23, 42, 0.85)",
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
+
+  openImageText: {
+    color: "white",
+    fontSize: 11,
+    fontWeight: "600",
+  },
+
+  pdfAttachment: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "rgba(15, 23, 42, 0.55)",
+    borderWidth: 1,
+    borderColor: "#93C5FD",
+    borderRadius: 12,
+    padding: 10,
+    marginBottom: 10,
+    minWidth: 250,
+  },
+
+  pdfIcon: {
+    width: 42,
+    height: 42,
+    borderRadius: 10,
+    backgroundColor: "#1F2937",
+    justifyContent: "center",
+    alignItems: "center",
+    marginRight: 10,
+  },
+
+  pdfDetails: {
+    flex: 1,
+    marginRight: 8,
+  },
+
+  pdfName: {
+    color: "white",
+    fontSize: 14,
+    fontWeight: "700",
+  },
+
+  pdfOpenText: {
+    color: "#CBD5E1",
+    fontSize: 11,
+    marginTop: 3,
   },
 
   actions: {
@@ -408,5 +633,31 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
     marginLeft: 8,
+  },
+
+  modalBackground: {
+    flex: 1,
+    backgroundColor: "rgba(0, 0, 0, 0.92)",
+    justifyContent: "center",
+    alignItems: "center",
+    padding: 20,
+  },
+
+  modalCloseButton: {
+    position: "absolute",
+    top: 35,
+    right: 25,
+    zIndex: 10,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: "rgba(31, 41, 55, 0.9)",
+    justifyContent: "center",
+    alignItems: "center",
+  },
+
+  fullImage: {
+    width: "100%",
+    height: "90%",
   },
 });
