@@ -64,8 +64,10 @@ export default function HomeScreen() {
     deleteConversation,
     togglePinConversation,
     sendMessage,
-    regenerateResponse,
-    editMessage,
+generateImage,
+generateWordDocument,
+regenerateResponse,
+editMessage,
   } = useChat();
 
   useEffect(() => {
@@ -140,7 +142,9 @@ export default function HomeScreen() {
     const response = await fetch(asset.uri);
 
     if (!response.ok) {
-      throw new Error("The selected PDF could not be opened.");
+      throw new Error(
+        "The selected PDF could not be opened."
+      );
     }
 
     const blob = await response.blob();
@@ -211,31 +215,59 @@ export default function HomeScreen() {
   };
 
   const handleSendMessage = async () => {
-    let pdfAttachment: PdfAttachment | null = null;
+  const cleanMessage = message.trim();
 
-    if (selectedPdf) {
-      if (!selectedPdfData) {
-        Alert.alert(
-          "PDF not ready",
-          "Please wait a moment and try sending again."
-        );
-        return;
-      }
+  const imageGenerationPattern =
+    /\b(create|generate|make|draw|design)\b[\s\S]*\b(image|picture|photo|illustration|artwork|logo|poster|flyer)\b/i;
 
-      pdfAttachment = {
-        name: selectedPdf.name,
-        data: selectedPdfData,
-      };
+  const wordDocumentPattern =
+    /\b(create|generate|make|write|prepare|export|give me)\b[\s\S]*\b(word document|word file|docx|\.docx)\b/i;
+
+  const hasUploadedAttachment =
+    Boolean(selectedImageBase64) ||
+    Boolean(selectedPdf);
+
+  if (
+    wordDocumentPattern.test(cleanMessage) &&
+    !hasUploadedAttachment
+  ) {
+    await generateWordDocument();
+    return;
+  }
+
+  if (
+    imageGenerationPattern.test(cleanMessage) &&
+    !hasUploadedAttachment
+  ) {
+    await generateImage();
+    return;
+  }
+
+  let pdfAttachment: PdfAttachment | null = null;
+
+  if (selectedPdf) {
+    if (!selectedPdfData) {
+      Alert.alert(
+        "PDF not ready",
+        "Please wait a moment and try sending again."
+      );
+      return;
     }
 
-    const sent = await sendMessage(
-      selectedImageBase64,
-      pdfAttachment
-    );
+    pdfAttachment = {
+      name: selectedPdf.name,
+      data: selectedPdfData,
+    };
+  }
 
-    if (sent && !selectedPdf) {
-  clearAttachments();
-}
+  const sent = await sendMessage(
+    selectedImageBase64,
+    pdfAttachment
+  );
+
+  if (sent && !selectedPdf) {
+    clearAttachments();
+  }
 };
 
   const startVoiceInput = () => {
@@ -318,14 +350,14 @@ export default function HomeScreen() {
         contentContainerStyle={styles.messageList}
         renderItem={({ item }) => (
           <ChatBubble
-  id={item.id}
-  text={item.text}
-  sender={item.sender}
-  createdAt={item.createdAt}
-  attachment={item.attachment}
-  onRegenerate={regenerateResponse}
-  onEdit={editMessage}
-/>
+            id={item.id}
+            text={item.text}
+            sender={item.sender}
+            createdAt={item.createdAt}
+            attachment={item.attachment}
+            onRegenerate={regenerateResponse}
+            onEdit={editMessage}
+          />
         )}
         ListFooterComponent={
           isTyping ? (
@@ -397,6 +429,24 @@ export default function HomeScreen() {
       )}
 
       <View style={styles.inputContainer}>
+        <TouchableOpacity
+          style={[
+            styles.generateButton,
+            (isTyping || message.trim() === "") &&
+              styles.disabledButton,
+          ]}
+          onPress={generateImage}
+          disabled={
+            isTyping || message.trim() === ""
+          }
+        >
+          <FontAwesome6
+            name="wand-magic-sparkles"
+            size={17}
+            color="white"
+          />
+        </TouchableOpacity>
+
         <TouchableOpacity
           style={styles.iconButton}
           onPress={pickPdf}
@@ -617,6 +667,16 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     borderRadius: 20,
     marginHorizontal: 8,
+  },
+
+  generateButton: {
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    backgroundColor: "#7C3AED",
+    justifyContent: "center",
+    alignItems: "center",
+    marginRight: 8,
   },
 
   iconButton: {

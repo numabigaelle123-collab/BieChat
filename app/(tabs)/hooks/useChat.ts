@@ -1,6 +1,11 @@
 import { useEffect, useState } from "react";
 
 import { requestBieChatReply } from "../services/chatApi";
+import { requestGeneratedImage } from "../services/imageApi";
+import { requestWordDocument } from "../services/wordApi";
+import {
+  saveAttachment,
+} from "../storage/attachmentStorage";
 import {
   loadSavedConversations,
   saveActiveChat,
@@ -335,49 +340,68 @@ export function useChat() {
     const attachmentLabel = hasPdf
       ? `📄 ${pdf?.name}\n${displayedText}`
       : hasImage
-      ? `📷 ${displayedText}`
-      : displayedText;
-
-    const userMessage: ChatMessage = {
-  id: `${Date.now()}-user`,
-  text: attachmentLabel,
-  sender: "user",
-  createdAt: Date.now(),
-  attachment: hasPdf
-    ? {
-        type: "pdf",
-        name: pdf!.name,
-        uri: pdf!.data,
-      }
-    : hasImage
-    ? {
-        type: "image",
-        name: "Image",
-        uri: image!,
-      }
-    : undefined,
-};
-    const messagesWithUser = [
-      ...activeConversation.messages,
-      userMessage,
-    ];
-
-    const newTitle =
-      activeConversation.title === "New Chat"
-        ? displayedText.slice(0, 30)
-        : activeConversation.title;
+        ? `📷 ${displayedText}`
+        : displayedText;
 
     setMessage("");
     setIsTyping(true);
 
-    const currentConversations =
-      await updateAndSaveConversation(
-        conversationId,
-        messagesWithUser,
-        newTitle
-      );
-
     try {
+      let savedAttachment:
+        | ChatMessage["attachment"]
+        | undefined;
+
+      if (hasPdf && pdf) {
+        const attachmentId = await saveAttachment({
+          name: pdf.name,
+          type: "pdf",
+          data: pdf.data,
+        });
+
+        savedAttachment = {
+          id: attachmentId,
+          type: "pdf",
+          name: pdf.name,
+        };
+      } else if (hasImage && image) {
+        const attachmentId = await saveAttachment({
+          name: "Image",
+          type: "image",
+          data: image,
+        });
+
+        savedAttachment = {
+          id: attachmentId,
+          type: "image",
+          name: "Image",
+        };
+      }
+
+      const userMessage: ChatMessage = {
+        id: `${Date.now()}-user`,
+        text: attachmentLabel,
+        sender: "user",
+        createdAt: Date.now(),
+        attachment: savedAttachment,
+      };
+
+      const messagesWithUser = [
+        ...activeConversation.messages,
+        userMessage,
+      ];
+
+      const newTitle =
+        activeConversation.title === "New Chat"
+          ? displayedText.slice(0, 30)
+          : activeConversation.title;
+
+      const currentConversations =
+        await updateAndSaveConversation(
+          conversationId,
+          messagesWithUser,
+          newTitle
+        );
+
       await addBotReply(
         conversationId,
         messagesWithUser,
@@ -396,6 +420,286 @@ export function useChat() {
     }
   };
 
+  const generateImage = async () => {
+    const prompt = message.trim();
+
+    if (
+      prompt === "" ||
+      isTyping ||
+      !activeConversation
+    ) {
+      return false;
+    }
+
+    const conversationId =
+      activeConversation.id;
+
+    const userMessage: ChatMessage = {
+      id: `${Date.now()}-user`,
+      text: `🎨 Create an image: ${prompt}`,
+      sender: "user",
+      createdAt: Date.now(),
+    };
+
+    const messagesWithUser = [
+      ...activeConversation.messages,
+      userMessage,
+    ];
+
+    const newTitle =
+      activeConversation.title === "New Chat"
+        ? prompt.slice(0, 30)
+        : activeConversation.title;
+
+    setMessage("");
+    setIsTyping(true);
+
+    const currentConversations =
+      await updateAndSaveConversation(
+        conversationId,
+        messagesWithUser,
+        newTitle
+      );
+
+    try {
+      const generatedImage =
+        await requestGeneratedImage(prompt);
+
+      const attachmentId = await saveAttachment({
+        name: "BieChat generated image",
+        type: "image",
+        data: generatedImage,
+      });
+
+      const botMessage: ChatMessage = {
+        id: `${Date.now()}-generated-image`,
+        text: "Here is the image I created for you.",
+        sender: "bot",
+        createdAt: Date.now(),
+        attachment: {
+          id: attachmentId,
+          type: "image",
+          name: "BieChat generated image",
+        },
+      };
+
+      const messagesWithGeneratedImage = [
+        ...messagesWithUser,
+        botMessage,
+      ];
+
+      const updatedConversations =
+        sortConversations(
+          currentConversations.map(
+            (conversation) =>
+              conversation.id === conversationId
+                ? {
+                    ...conversation,
+                    messages:
+                      messagesWithGeneratedImage,
+                    updatedAt: Date.now(),
+                  }
+                : conversation
+          )
+        );
+
+      setConversations(updatedConversations);
+
+      await saveConversations(
+        updatedConversations,
+        conversationId
+      );
+
+      return true;
+    } catch (error) {
+      console.log(
+        "Image generation error:",
+        error
+      );
+
+      const errorText =
+        error instanceof Error
+          ? error.message
+          : "BieChat could not generate the image.";
+
+      const errorMessage: ChatMessage = {
+        id: `${Date.now()}-image-error`,
+        text: errorText,
+        sender: "bot",
+        createdAt: Date.now(),
+      };
+
+      const messagesWithError = [
+        ...messagesWithUser,
+        errorMessage,
+      ];
+
+      const updatedConversations =
+        sortConversations(
+          currentConversations.map(
+            (conversation) =>
+              conversation.id === conversationId
+                ? {
+                    ...conversation,
+                    messages: messagesWithError,
+                    updatedAt: Date.now(),
+                  }
+                : conversation
+          )
+        );
+
+      setConversations(updatedConversations);
+
+      await saveConversations(
+        updatedConversations,
+        conversationId
+      );
+
+      return false;
+    } finally {
+      setIsTyping(false);
+    }
+  };
+const generateWordDocument = async () => {
+  const userRequest = message.trim();
+
+  if (
+    userRequest === "" ||
+    isTyping ||
+    !activeConversation
+  ) {
+    return false;
+  }
+
+  const conversationId = activeConversation.id;
+
+  const userMessage: ChatMessage = {
+    id: `${Date.now()}-user`,
+    text: userRequest,
+    sender: "user",
+    createdAt: Date.now(),
+  };
+
+  const messagesWithUser = [
+    ...activeConversation.messages,
+    userMessage,
+  ];
+
+  const newTitle =
+    activeConversation.title === "New Chat"
+      ? userRequest.slice(0, 30)
+      : activeConversation.title;
+
+  setMessage("");
+  setIsTyping(true);
+
+  const currentConversations =
+    await updateAndSaveConversation(
+      conversationId,
+      messagesWithUser,
+      newTitle
+    );
+
+  try {
+    const generatedDocument =
+      await requestWordDocument(userRequest);
+
+    const attachmentId = await saveAttachment({
+      name: generatedDocument.name,
+      type: "docx",
+      data: generatedDocument.data,
+    });
+
+    const botMessage: ChatMessage = {
+      id: `${Date.now()}-word-document`,
+      text:
+        "Your Word document is ready.\n\n" +
+        generatedDocument.preview,
+      sender: "bot",
+      createdAt: Date.now(),
+      attachment: {
+        id: attachmentId,
+        type: "docx",
+        name: generatedDocument.name,
+      },
+    };
+
+    const messagesWithDocument = [
+      ...messagesWithUser,
+      botMessage,
+    ];
+
+    const updatedConversations =
+      sortConversations(
+        currentConversations.map(
+          (conversation) =>
+            conversation.id === conversationId
+              ? {
+                  ...conversation,
+                  messages: messagesWithDocument,
+                  updatedAt: Date.now(),
+                }
+              : conversation
+        )
+      );
+
+    setConversations(updatedConversations);
+
+    await saveConversations(
+      updatedConversations,
+      conversationId
+    );
+
+    return true;
+  } catch (error) {
+    console.log(
+      "Word generation error:",
+      error
+    );
+
+    const errorText =
+      error instanceof Error
+        ? error.message
+        : "BieChat could not create the Word document.";
+
+    const errorMessage: ChatMessage = {
+      id: `${Date.now()}-word-error`,
+      text: errorText,
+      sender: "bot",
+      createdAt: Date.now(),
+    };
+
+    const messagesWithError = [
+      ...messagesWithUser,
+      errorMessage,
+    ];
+
+    const updatedConversations =
+      sortConversations(
+        currentConversations.map(
+          (conversation) =>
+            conversation.id === conversationId
+              ? {
+                  ...conversation,
+                  messages: messagesWithError,
+                  updatedAt: Date.now(),
+                }
+              : conversation
+        )
+      );
+
+    setConversations(updatedConversations);
+
+    await saveConversations(
+      updatedConversations,
+      conversationId
+    );
+
+    return false;
+  } finally {
+    setIsTyping(false);
+  }
+};
   const regenerateResponse = async (
     botMessageId: string
   ) => {
@@ -549,7 +853,9 @@ export function useChat() {
     deleteConversation,
     togglePinConversation,
     sendMessage,
-    regenerateResponse,
+    generateImage,
+generateWordDocument,
+regenerateResponse,
     editMessage,
   };
 }

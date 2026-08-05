@@ -9,17 +9,23 @@ const app = express();
 
 app.use(cors());
 
-// Images and PDFs sent as Base64 can be large.
+// Uploaded images and PDFs can be large.
 app.use(express.json({ limit: "50mb" }));
 
 const client = new OpenAI({
   apiKey: process.env.OPENAI_API_KEY,
 });
 
+/*
+  NORMAL CHAT
+  Supports:
+  - Text
+  - Image understanding
+  - PDF understanding
+*/
 app.post("/chat", async (req, res) => {
   try {
     const { message, image, pdf } = req.body;
-    console.log("PDF received:", pdf);
 
     const cleanMessage =
       typeof message === "string"
@@ -54,7 +60,6 @@ app.post("/chat", async (req, res) => {
       hasPdf,
       imageLength: hasImage ? image.length : 0,
       pdfName: hasPdf ? pdf.name : null,
-      pdfLength: hasPdf ? pdf.data.length : 0,
     });
 
     const greetingPattern =
@@ -73,31 +78,31 @@ You are BieChat, a friendly, intelligent, and helpful AI assistant.
 
 The user greeted you or asked who you are, so you may briefly introduce yourself as BieChat.
 
-Keep your introduction natural and short. Then respond to the user's request.
+Keep your introduction natural and short. Then respond to the request.
 
 Do not say that Abigaelle created the underlying AI model.
 `
       : `
 You are BieChat, a friendly, intelligent, and helpful AI assistant.
 
-Answer the user's question naturally and directly.
+Answer naturally and directly.
 
 Do not introduce yourself.
 Do not begin with "I am BieChat."
-Do not repeat your name unless the user specifically asks who you are.
+Do not repeat your name unless the user asks who you are.
 
 Be concise unless the user requests more detail.
 
-When analyzing an image, describe only what you can reasonably observe and clearly state uncertainty when necessary.
+When analyzing an image, describe only what you can reasonably observe.
 
-When analyzing a PDF, base your answer on the document. If the requested information is not present in the PDF, say that clearly instead of guessing.
+When analyzing a PDF, answer from the document. If the requested information is not present, say so instead of guessing.
 `;
 
     const defaultPrompt = hasPdf
       ? "Please summarize and explain this PDF."
       : hasImage
-      ? "Please describe and explain this image."
-      : cleanMessage;
+        ? "Please describe and explain this image."
+        : cleanMessage;
 
     const userContent = [];
 
@@ -106,7 +111,6 @@ When analyzing a PDF, base your answer on the document. If the requested informa
         type: "input_file",
         filename: pdf.name,
         file_data: pdf.data,
-        detail: "auto",
       });
     }
 
@@ -141,11 +145,67 @@ When analyzing a PDF, base your answer on the document. If the requested informa
 
     return res.json({ reply });
   } catch (error) {
-    console.error("❌ BieChat server error:", error);
+    console.error("❌ BieChat chat error:", error);
 
     return res.status(500).json({
       reply:
         "Something went wrong while processing your request.",
+    });
+  }
+});
+
+/*
+  IMAGE GENERATION
+  Example prompt:
+  "Create a realistic blue sports car at night."
+*/
+app.post("/generate-image", async (req, res) => {
+  try {
+    const prompt =
+      typeof req.body?.prompt === "string"
+        ? req.body.prompt.trim()
+        : "";
+
+    if (!prompt) {
+      return res.status(400).json({
+        error:
+          "Please describe the image you want BieChat to create.",
+      });
+    }
+
+    console.log("🎨 Image generation request:", prompt);
+
+    const result = await client.images.generate({
+      model: "gpt-image-2",
+      prompt,
+      size: "1024x1024",
+      quality: "medium",
+      n: 1,
+    });
+
+    const imageBase64 =
+      result.data?.[0]?.b64_json;
+
+    if (!imageBase64) {
+      throw new Error(
+        "OpenAI did not return image data."
+      );
+    }
+
+    return res.json({
+      type: "image",
+      image: `data:image/png;base64,${imageBase64}`,
+      prompt,
+    });
+  } catch (error) {
+    console.error(
+      "❌ BieChat image generation error:",
+      error
+    );
+
+    return res.status(500).json({
+      error:
+        "BieChat could not generate the image. Please try again.",
     });
   }
 });

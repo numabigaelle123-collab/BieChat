@@ -1,14 +1,8 @@
-export type MessageAttachment =
-  | {
-      type: "image";
-      name: string;
-      uri: string;
-    }
-  | {
-      type: "pdf";
-      name: string;
-      uri: string;
-    };
+export type MessageAttachment = {
+  id: string;
+  type: "image" | "pdf" | "docx";
+  name: string;
+};
 
 export type ChatMessage = {
   id: string;

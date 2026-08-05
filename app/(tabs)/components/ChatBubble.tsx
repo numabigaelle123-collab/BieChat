@@ -1,6 +1,6 @@
 import { FontAwesome6 } from "@expo/vector-icons";
 import * as Clipboard from "expo-clipboard";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Image,
   Linking,
@@ -14,6 +14,7 @@ import {
   View,
 } from "react-native";
 
+import { loadAttachment } from "../storage/attachmentStorage";
 import type { ChatMessage } from "../types/chat";
 
 type ChatBubbleProps = Pick<
@@ -45,6 +46,55 @@ export default function ChatBubble({
   const [editedText, setEditedText] = useState(text);
   const [imageModalVisible, setImageModalVisible] =
     useState(false);
+
+  const [attachmentData, setAttachmentData] =
+    useState<string | null>(null);
+
+  const [attachmentLoading, setAttachmentLoading] =
+    useState(false);
+
+  useEffect(() => {
+    let isMounted = true;
+
+    const loadSavedAttachment = async () => {
+      if (!attachment?.id) {
+        setAttachmentData(null);
+        return;
+      }
+
+      try {
+        setAttachmentLoading(true);
+
+        const savedAttachment =
+          await loadAttachment(attachment.id);
+
+        if (isMounted) {
+          setAttachmentData(
+            savedAttachment?.data ?? null
+          );
+        }
+      } catch (error) {
+        console.log(
+          "Could not load message attachment:",
+          error
+        );
+
+        if (isMounted) {
+          setAttachmentData(null);
+        }
+      } finally {
+        if (isMounted) {
+          setAttachmentLoading(false);
+        }
+      }
+    };
+
+    loadSavedAttachment();
+
+    return () => {
+      isMounted = false;
+    };
+  }, [attachment?.id]);
 
   const time = new Date(createdAt).toLocaleTimeString([], {
     hour: "numeric",
@@ -85,8 +135,8 @@ export default function ChatBubble({
 
   const openPdf = async () => {
     if (
-      !attachment ||
-      attachment.type !== "pdf"
+      attachment?.type !== "pdf" ||
+      !attachmentData
     ) {
       return;
     }
@@ -96,12 +146,12 @@ export default function ChatBubble({
         Platform.OS === "web" &&
         typeof window !== "undefined"
       ) {
-        const newWindow = window.open(
-          attachment.uri,
+        const pdfWindow = window.open(
+          attachmentData,
           "_blank"
         );
 
-        if (!newWindow) {
+        if (!pdfWindow) {
           alert(
             "Please allow pop-ups so BieChat can open this PDF."
           );
@@ -110,15 +160,54 @@ export default function ChatBubble({
         return;
       }
 
-      const canOpen = await Linking.canOpenURL(
-        attachment.uri
-      );
+      const canOpen =
+        await Linking.canOpenURL(attachmentData);
 
       if (canOpen) {
-        await Linking.openURL(attachment.uri);
+        await Linking.openURL(attachmentData);
       }
     } catch (error) {
       console.log("Could not open PDF:", error);
+    }
+  };
+
+  const openWordDocument = async () => {
+    if (
+      attachment?.type !== "docx" ||
+      !attachmentData
+    ) {
+      return;
+    }
+
+    try {
+      if (
+        Platform.OS === "web" &&
+        typeof document !== "undefined"
+      ) {
+        const link = document.createElement("a");
+
+        link.href = attachmentData;
+        link.download =
+          attachment.name || "biechat-document.docx";
+
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+
+        return;
+      }
+
+      const canOpen =
+        await Linking.canOpenURL(attachmentData);
+
+      if (canOpen) {
+        await Linking.openURL(attachmentData);
+      }
+    } catch (error) {
+      console.log(
+        "Could not open Word document:",
+        error
+      );
     }
   };
 
@@ -181,9 +270,7 @@ export default function ChatBubble({
                   style={styles.cancelButton}
                   onPress={cancelEditing}
                 >
-                  <Text
-                    style={styles.cancelButtonText}
-                  >
+                  <Text style={styles.cancelButtonText}>
                     Cancel
                   </Text>
                 </TouchableOpacity>
@@ -212,41 +299,51 @@ export default function ChatBubble({
                     : styles.botBubble,
                 ]}
               >
-                {attachment?.type === "image" && (
-                  <Pressable
-                    onPress={() =>
-                      setImageModalVisible(true)
-                    }
-                    style={styles.imageAttachmentButton}
-                  >
-                    <Image
-                      source={{
-                        uri: attachment.uri,
-                      }}
-                      style={styles.messageImage}
-                      resizeMode="cover"
-                    />
+                {attachmentLoading && (
+                  <View style={styles.loadingAttachment}>
+                    <Text style={styles.loadingText}>
+                      Loading attachment...
+                    </Text>
+                  </View>
+                )}
 
-                    <View style={styles.openImageLabel}>
-                      <FontAwesome6
-                        name="expand"
-                        size={12}
-                        color="white"
+                {attachment?.type === "image" &&
+                  attachmentData && (
+                    <Pressable
+                      onPress={() =>
+                        setImageModalVisible(true)
+                      }
+                      style={styles.imageAttachmentButton}
+                    >
+                      <Image
+                        source={{ uri: attachmentData }}
+                        style={styles.messageImage}
+                        resizeMode="cover"
                       />
 
-                      <Text
-                        style={styles.openImageText}
-                      >
-                        Open image
-                      </Text>
-                    </View>
-                  </Pressable>
-                )}
+                      <View style={styles.openImageLabel}>
+                        <FontAwesome6
+                          name="expand"
+                          size={12}
+                          color="white"
+                        />
+
+                        <Text style={styles.openImageText}>
+                          Open image
+                        </Text>
+                      </View>
+                    </Pressable>
+                  )}
 
                 {attachment?.type === "pdf" && (
                   <Pressable
-                    style={styles.pdfAttachment}
+                    style={[
+                      styles.pdfAttachment,
+                      !attachmentData &&
+                        styles.unavailableAttachment,
+                    ]}
                     onPress={openPdf}
+                    disabled={!attachmentData}
                   >
                     <View style={styles.pdfIcon}>
                       <FontAwesome6
@@ -265,15 +362,62 @@ export default function ChatBubble({
                       </Text>
 
                       <Text style={styles.pdfOpenText}>
-                        Click to open PDF
+                        {attachmentData
+                          ? "Click to open PDF"
+                          : "PDF unavailable"}
                       </Text>
                     </View>
 
-                    <FontAwesome6
-                      name="arrow-up-right-from-square"
-                      size={13}
-                      color="#CBD5E1"
-                    />
+                    {attachmentData && (
+                      <FontAwesome6
+                        name="arrow-up-right-from-square"
+                        size={13}
+                        color="#CBD5E1"
+                      />
+                    )}
+                  </Pressable>
+                )}
+
+                {attachment?.type === "docx" && (
+                  <Pressable
+                    style={[
+                      styles.wordAttachment,
+                      !attachmentData &&
+                        styles.unavailableAttachment,
+                    ]}
+                    onPress={openWordDocument}
+                    disabled={!attachmentData}
+                  >
+                    <View style={styles.wordIcon}>
+                      <FontAwesome6
+                        name="file-word"
+                        size={24}
+                        color="#60A5FA"
+                      />
+                    </View>
+
+                    <View style={styles.wordDetails}>
+                      <Text
+                        style={styles.wordName}
+                        numberOfLines={1}
+                      >
+                        {attachment.name}
+                      </Text>
+
+                      <Text style={styles.wordOpenText}>
+                        {attachmentData
+                          ? "Click to download Word document"
+                          : "Word document unavailable"}
+                      </Text>
+                    </View>
+
+                    {attachmentData && (
+                      <FontAwesome6
+                        name="download"
+                        size={14}
+                        color="#CBD5E1"
+                      />
+                    )}
                   </Pressable>
                 )}
 
@@ -384,13 +528,14 @@ export default function ChatBubble({
             />
           </Pressable>
 
-          {attachment?.type === "image" && (
-            <Image
-              source={{ uri: attachment.uri }}
-              style={styles.fullImage}
-              resizeMode="contain"
-            />
-          )}
+          {attachment?.type === "image" &&
+            attachmentData && (
+              <Image
+                source={{ uri: attachmentData }}
+                style={styles.fullImage}
+                resizeMode="contain"
+              />
+            )}
         </View>
       </Modal>
     </>
@@ -466,6 +611,20 @@ const styles = StyleSheet.create({
     marginTop: 5,
   },
 
+  loadingAttachment: {
+    paddingVertical: 15,
+    paddingHorizontal: 10,
+    marginBottom: 10,
+    borderRadius: 10,
+    backgroundColor: "rgba(15, 23, 42, 0.45)",
+  },
+
+  loadingText: {
+    color: "#CBD5E1",
+    fontSize: 12,
+    fontStyle: "italic",
+  },
+
   imageAttachmentButton: {
     marginBottom: 10,
   },
@@ -508,6 +667,10 @@ const styles = StyleSheet.create({
     minWidth: 250,
   },
 
+  unavailableAttachment: {
+    opacity: 0.6,
+  },
+
   pdfIcon: {
     width: 42,
     height: 42,
@@ -530,6 +693,45 @@ const styles = StyleSheet.create({
   },
 
   pdfOpenText: {
+    color: "#CBD5E1",
+    fontSize: 11,
+    marginTop: 3,
+  },
+
+  wordAttachment: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "rgba(15, 23, 42, 0.55)",
+    borderWidth: 1,
+    borderColor: "#60A5FA",
+    borderRadius: 12,
+    padding: 10,
+    marginBottom: 10,
+    minWidth: 250,
+  },
+
+  wordIcon: {
+    width: 42,
+    height: 42,
+    borderRadius: 10,
+    backgroundColor: "#1F2937",
+    justifyContent: "center",
+    alignItems: "center",
+    marginRight: 10,
+  },
+
+  wordDetails: {
+    flex: 1,
+    marginRight: 8,
+  },
+
+  wordName: {
+    color: "white",
+    fontSize: 14,
+    fontWeight: "700",
+  },
+
+  wordOpenText: {
     color: "#CBD5E1",
     fontSize: 11,
     marginTop: 3,
